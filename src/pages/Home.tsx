@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Megaphone, Users, ArrowRight, LogOut, Lock, BarChart3, ExternalLink } from "lucide-react";
+import { Megaphone, Users, ArrowRight, LogOut, Lock, BarChart3, ExternalLink, Activity } from "lucide-react";
 import { LuxtonMark, LuxtonWordmark } from "../components/Logo";
 import { useAuth, PAPEL_LABEL } from "../lib/auth";
 import { registrarLog, type TipoLogCliente } from "../lib/logs";
@@ -32,6 +32,13 @@ export default function Home() {
       href: "https://sites.google.com/luxtonimoveis.com.br/dashboardv2/dashboard-loca%C3%A7%C3%A3o",
       logAoAbrir: "entrou_dashboard_locacoes",
       liberado: podeCampanhas,
+    },
+    {
+      titulo: "Indicadores do sistema",
+      subtitulo: "Entradas e atualizações por dia e log de erros.",
+      icon: Activity,
+      to: "/indicadores",
+      liberado: ehAdmin,
     },
     {
       titulo: "Usuários",

@@ -9,6 +9,7 @@ import Login from "./pages/Login";
 import DefinirSenha from "./pages/DefinirSenha";
 import { AuthProvider } from "./lib/auth";
 import Logs from "./pages/Logs";
+import Indicadores from "./pages/Indicadores";
 import ConfigTemplates from "./pages/ConfigTemplates";
 import ConfigListas from "./pages/ConfigListas";
 import { Protegido, SomenteAdmin, SomenteAdminGeral, SomenteCampanhas } from "./components/rotas";
@@ -54,6 +55,16 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
               <Protegido>
                 <SomenteAdmin>
                   <ConfigListas />
+                </SomenteAdmin>
+              </Protegido>
+            }
+          />
+          <Route
+            path="/indicadores"
+            element={
+              <Protegido>
+                <SomenteAdmin>
+                  <Indicadores />
                 </SomenteAdmin>
               </Protegido>
             }
