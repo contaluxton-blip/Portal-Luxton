@@ -1,5 +1,5 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import { LuxtonMark } from "../components/Logo";
 import { FonteFlags } from "../components/MultiSelect";
@@ -8,6 +8,8 @@ import {
   BASES,
   buscarErros,
   buscarPainel,
+  buscarVistos,
+  marcarVistos,
   type ErroIntegracao,
   type Etapa,
   type Painel,
@@ -124,7 +126,7 @@ function Grafico({ titulo, origem, dias, pontos }: { titulo: string; origem: "vi
 
 const diaLocal = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
 
-function LinhaDoTempoErros({ dias, erros }: { dias: string[]; erros: ErroIntegracao[] }) {
+function LinhaDoTempoErros({ dias, erros, onEscolher }: { dias: string[]; erros: ErroIntegracao[]; onEscolher: (dia: string) => void }) {
   const [foco, setFoco] = useState<string | null>(null);
   const series = [
     { chave: "vista", label: "Vista", cor: CORES.vista.novos },
@@ -164,7 +166,15 @@ function LinhaDoTempoErros({ dias, erros }: { dias: string[]; erros: ErroIntegra
         {valores.map((v, i) => {
           let base = 121;
           return (
-            <g key={v.dia} onMouseEnter={() => setFoco(v.dia)} onClick={() => setFoco(v.dia)}>
+            <g
+              key={v.dia}
+              className={total(v) ? "cursor-pointer" : undefined}
+              onMouseEnter={() => setFoco(v.dia)}
+              onClick={() => {
+                setFoco(v.dia);
+                if (total(v)) onEscolher(v.dia);
+              }}
+            >
               <rect x={i * larg} y="0" width={larg} height="121" fill={foco === v.dia ? "#e6efe9" : "transparent"} />
               {series.map((s) => {
                 const h = (v[s.chave] / max) * 120;
@@ -211,14 +221,20 @@ export default function Indicadores() {
   const [soAbertos, setSoAbertos] = useState<"todos" | "abertos">("todos");
   const [expandido, setExpandido] = useState<number | null>(null);
   const [verTabela, setVerTabela] = useState(false);
+  const [vistos, setVistos] = useState<Set<number>>(new Set());
+  const [diaFiltro, setDiaFiltro] = useState<string | null>(null);
+  const [alvo, setAlvo] = useState<{ id: number } | null>(null); // erro para onde a tela deve rolar
+  const [params, setParams] = useSearchParams();
+  const abriuPeloAviso = useRef(false);
 
   const carregar = useCallback(async () => {
     setCarregando(true);
     setFalha(null);
     try {
-      const [p, e] = await Promise.all([buscarPainel(periodo), buscarErros(periodo)]);
+      const [p, e, v] = await Promise.all([buscarPainel(periodo), buscarErros(periodo), buscarVistos()]);
       setPainel(p);
       setErros(e);
+      setVistos((atual) => new Set([...atual, ...v])); // soma: não desfaz o que acabou de ser aberto
     } catch (e) {
       setFalha(e instanceof Error ? e.message : "Falha ao carregar os indicadores.");
     } finally {
@@ -244,9 +260,39 @@ export default function Indicadores() {
   const errosFonte = erros.filter((e) => fonte === "todas" || e.origem === fonte);
   const errosNoPeriodo = errosFonte.filter((e) => dias.includes(diaLocal(e.ocorrido_em)));
   const abertos = errosFonte.filter((e) => statusDoErro(e) === "aberto");
-  const errosVisiveis = soAbertos === "abertos" ? abertos : errosFonte;
+  const errosVisiveis = (soAbertos === "abertos" ? abertos : errosFonte).filter((e) => !diaFiltro || diaLocal(e.ocorrido_em) === diaFiltro);
+  const novos = errosFonte.filter((e) => !vistos.has(e.id));
   const etapas = painel?.etapas ?? [];
   const etapaDoJob = new Map<string, Etapa>(etapas.map((e) => [e.job, e]));
+
+  const marcar = useCallback((ids: number[]) => {
+    setVistos((atual) => new Set([...atual, ...ids]));
+    marcarVistos(ids).catch((e) => setFalha(e instanceof Error ? e.message : "Não foi possível marcar como visto."));
+  }, []);
+
+  // Abre o detalhe de um erro e leva a tela até ele.
+  const irPara = useCallback(
+    (id: number) => {
+      setSoAbertos("todos");
+      setExpandido(id);
+      setAlvo({ id });
+      marcar([id]);
+    },
+    [marcar],
+  );
+
+  useEffect(() => {
+    if (alvo) document.getElementById(`erro-${alvo.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [alvo]);
+
+  // Quem chega pelo número vermelho da home vai direto para o erro novo mais recente.
+  useEffect(() => {
+    if (abriuPeloAviso.current || carregando || !painel || params.get("erros") !== "novos") return;
+    abriuPeloAviso.current = true;
+    const primeiro = erros.find((e) => !vistos.has(e.id));
+    if (primeiro) irPara(primeiro.id);
+    setParams({}, { replace: true });
+  }, [carregando, painel, erros, vistos, params, setParams, irPara]);
 
   return (
     <div className="min-h-full bg-sand">
@@ -272,10 +318,29 @@ export default function Indicadores() {
           <button onClick={carregar} disabled={carregando} className="inline-flex items-center gap-2 border border-line-strong bg-white px-3 py-1.5 text-sm text-neutral-700 transition hover:bg-green-soft disabled:opacity-50">
             {carregando ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />} Recarregar
           </button>
-          {painel && <a href="#erros" className={`ml-auto inline-flex items-center gap-2 border px-3 py-1.5 text-sm ${abertos.length ? "border-red-300 bg-red-50 text-red-700" : "border-line-strong bg-white text-forest-900"}`}>
-            {abertos.length ? <AlertTriangle size={15} /> : <CheckCircle2 size={15} />}
-            {abertos.length ? `${num(abertos.length)} erro(s) em aberto` : "Nenhum erro em aberto"}
-          </a>}
+          {painel && (
+            <button
+              onClick={() => {
+                setDiaFiltro(null);
+                const primeiro = novos[0] ?? abertos[0];
+                if (primeiro) irPara(primeiro.id);
+                else document.getElementById("erros")?.scrollIntoView({ behavior: "smooth" });
+              }}
+              className={`ml-auto inline-flex items-center gap-2 border px-3 py-1.5 text-sm ${novos.length || abertos.length ? "border-red-300 bg-red-50 text-red-700" : "border-line-strong bg-white text-forest-900"}`}
+            >
+              {novos.length || abertos.length ? <AlertTriangle size={15} /> : <CheckCircle2 size={15} />}
+              {novos.length ? (
+                <>
+                  <span className="flex h-5 min-w-5 items-center justify-center bg-red-600 px-1 text-xs font-bold text-white">{num(novos.length)}</span>
+                  erro(s) novo(s) · ver
+                </>
+              ) : abertos.length ? (
+                `${num(abertos.length)} erro(s) em aberto · ver`
+              ) : (
+                "Nenhum erro novo"
+              )}
+            </button>
+          )}
         </div>
 
         {falha && (
@@ -340,13 +405,35 @@ export default function Indicadores() {
               <div>
                 <h2 className="font-title text-lg font-semibold text-forest-900">Log de erros · últimos {periodo} dias</h2>
                 <p className="mt-1 text-sm text-neutral-600">
-                  Os erros de sincronização passaram a ser guardados em 04/12/2026. Clique em uma linha para ver a mensagem completa.
+                  Os erros de sincronização passaram a ser guardados em 04/12/2026. Clique em um erro, ou em uma barra do gráfico, para ver o que aconteceu.
                 </p>
               </div>
-              <Segmentos valor={soAbertos} onChange={setSoAbertos} opcoes={[{ v: "todos", label: `Todos (${errosFonte.length})` }, { v: "abertos", label: `Em aberto (${abertos.length})` }]} />
+              <div className="flex flex-wrap items-center gap-3">
+                {novos.length > 0 && (
+                  <button onClick={() => marcar(novos.map((e) => e.id))} className="text-sm font-semibold text-forest-700">
+                    Marcar todos como vistos
+                  </button>
+                )}
+                <Segmentos valor={soAbertos} onChange={setSoAbertos} opcoes={[{ v: "todos", label: `Todos (${errosFonte.length})` }, { v: "abertos", label: `Em aberto (${abertos.length})` }]} />
+              </div>
             </div>
 
-            <LinhaDoTempoErros dias={dias} erros={errosNoPeriodo} />
+            <LinhaDoTempoErros
+              dias={dias}
+              erros={errosNoPeriodo}
+              onEscolher={(dia) => {
+                setDiaFiltro(dia);
+                const primeiro = errosNoPeriodo.find((e) => diaLocal(e.ocorrido_em) === dia);
+                if (primeiro) irPara(primeiro.id);
+              }}
+            />
+
+            {diaFiltro && (
+              <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-neutral-700">
+                Mostrando só os erros de <strong>{dataBR(diaFiltro)}</strong>
+                <button onClick={() => setDiaFiltro(null)} className="font-semibold text-forest-700">Ver todos</button>
+              </div>
+            )}
 
             <div className="mt-3 overflow-x-auto border border-line-strong bg-white">
               <table className="w-full min-w-[860px] text-left text-sm">
@@ -366,11 +453,16 @@ export default function Indicadores() {
                     const aberto = expandido === e.id;
                     return (
                       <Fragment key={e.id}>
-                        <tr onClick={() => setExpandido(aberto ? null : e.id)} className="cursor-pointer border-b border-line hover:bg-neutral-50">
+                        <tr
+                          id={`erro-${e.id}`}
+                          onClick={() => (aberto ? setExpandido(null) : irPara(e.id))}
+                          className={`cursor-pointer border-b border-line hover:bg-neutral-50 ${aberto ? "bg-red-50" : ""}`}
+                        >
                           <td className="whitespace-nowrap px-4 py-3 text-neutral-600">
                             <button className="inline-flex items-center gap-1.5" aria-expanded={aberto}>
                               {aberto ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {dataHora(e.ocorrido_em)}
                             </button>
+                            {!vistos.has(e.id) && <span className="ml-2 bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">Novo</span>}
                           </td>
                           <td className="px-3 py-3">
                             {e.origem === "vista" || e.origem === "realmate" ? <FonteFlags flags={[flag(e.origem)]} /> : ORIGEM_LABEL[e.origem]}
@@ -389,7 +481,25 @@ export default function Indicadores() {
                         {aberto && (
                           <tr className="border-b border-line bg-neutral-50">
                             <td colSpan={5} className="px-4 py-4">
-                              <div className="text-sm font-medium text-neutral-800">{orientacao(e)}</div>
+                              <h3 className="font-title text-base font-semibold text-forest-900">
+                                {TIPO_LABEL[e.tipo]} · {etapa?.rotulo ?? e.job ?? "Geral"}
+                              </h3>
+                              <dl className="mt-2 flex flex-wrap gap-x-8 gap-y-2 text-sm">
+                                {[
+                                  ["Integração", ORIGEM_LABEL[e.origem]],
+                                  ["Aconteceu em", dataHora(e.ocorrido_em)],
+                                  ["Última atualização", dataHora(e.atualizado_em)],
+                                  ["Vezes", num(e.ocorrencias)],
+                                  ["Situação", st === "aberto" ? "Em aberto" : st === "resolvido" ? `Resolvido em ${dataHora(e.resolvido_em!)}` : "Pontual (não se repete sozinho)"],
+                                ].map(([rotulo, valor]) => (
+                                  <div key={rotulo}>
+                                    <dt className="text-xs uppercase tracking-wider text-neutral-500">{rotulo}</dt>
+                                    <dd className="text-neutral-800">{valor}</dd>
+                                  </div>
+                                ))}
+                              </dl>
+                              <div className="mt-3 text-sm font-medium text-neutral-800">O que fazer: {orientacao(e)}</div>
+                              <div className="mt-3 text-xs uppercase tracking-wider text-neutral-500">Erro registrado</div>
                               <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-all border border-line bg-white p-3 text-xs text-neutral-700">{e.mensagem}</pre>
                             </td>
                           </tr>

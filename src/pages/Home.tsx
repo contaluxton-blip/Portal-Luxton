@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { contarErrosNovos } from "../lib/indicadoresApi";
 import { Megaphone, Users, ArrowRight, LogOut, Lock, BarChart3, ExternalLink, Activity } from "lucide-react";
 import { LuxtonMark, LuxtonWordmark } from "../components/Logo";
 import { useAuth, PAPEL_LABEL } from "../lib/auth";
@@ -12,10 +14,25 @@ type Modulo = {
   href?: string; // link externo (abre em nova aba)
   logAoAbrir?: TipoLogCliente; // registra no log quando o card é clicado
   liberado: boolean;
+  aviso?: number; // número em vermelho no canto do card
 };
 
 export default function Home() {
   const { perfil, ehAdmin, podeCampanhas, sair } = useAuth();
+
+  // Erros novos das integrações: confere ao abrir, a cada minuto e ao voltar para a aba.
+  const [errosNovos, setErrosNovos] = useState(0);
+  useEffect(() => {
+    if (!ehAdmin) return;
+    const conferir = () => contarErrosNovos().then(setErrosNovos).catch(() => {});
+    conferir();
+    const t = setInterval(conferir, 60000);
+    window.addEventListener("focus", conferir);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("focus", conferir);
+    };
+  }, [ehAdmin]);
 
   const modulos: Modulo[] = [
     {
@@ -37,7 +54,8 @@ export default function Home() {
       titulo: "Indicadores do sistema",
       subtitulo: "Entradas e atualizações por dia e log de erros.",
       icon: Activity,
-      to: "/indicadores",
+      to: errosNovos > 0 ? "/indicadores?erros=novos" : "/indicadores",
+      aviso: errosNovos,
       liberado: ehAdmin,
     },
     {
@@ -110,6 +128,15 @@ function ModuloCard({ m }: { m: Modulo }) {
   const conteudo = (
     <div className="group relative flex h-full flex-col overflow-hidden border border-line-strong bg-white p-8 transition hover:border-forest-900 hover:shadow-[6px_6px_0_0_#0b3d2e]">
       <div className="absolute inset-x-0 top-0 h-1 bg-green-accent" />
+      {!!m.aviso && (
+        <span
+          className="absolute right-4 top-4 flex h-7 min-w-7 items-center justify-center bg-red-600 px-1.5 text-sm font-bold text-white"
+          aria-label={`${m.aviso} erro(s) novo(s)`}
+          title={`${m.aviso} erro(s) novo(s)`}
+        >
+          {m.aviso > 99 ? "99+" : m.aviso}
+        </span>
+      )}
       <div className="flex h-12 w-12 items-center justify-center bg-green-soft">
         <Icon size={22} className="text-green-accent" />
       </div>

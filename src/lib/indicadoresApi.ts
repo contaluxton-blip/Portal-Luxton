@@ -62,3 +62,24 @@ export async function buscarErros(dias = 30): Promise<ErroIntegracao[]> {
   if (error) throw new Error(error.message);
   return (data ?? []) as ErroIntegracao[];
 }
+
+// Notificação de erro novo: cada administrador tem a própria lista de erros já abertos.
+export async function contarErrosNovos(): Promise<number> {
+  const { data, error } = await supabase.rpc("integracao_erros_novos");
+  if (error) throw new Error(error.message);
+  return (data as number) ?? 0;
+}
+
+export async function buscarVistos(): Promise<number[]> {
+  const { data, error } = await supabase.from("integracao_erros_vistos").select("erro_id").limit(1000).order("visto_em", { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((v) => Number(v.erro_id));
+}
+
+export async function marcarVistos(ids: number[]): Promise<void> {
+  if (!ids.length) return;
+  const { error } = await supabase
+    .from("integracao_erros_vistos")
+    .upsert(ids.map((erro_id) => ({ erro_id })), { onConflict: "usuario_id,erro_id", ignoreDuplicates: true });
+  if (error) throw new Error(error.message);
+}
